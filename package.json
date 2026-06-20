@@ -9,7 +9,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "http://github.com/apocas/docker-modem.git"
+    "url": "git+https://github.com/apocas/docker-modem.git"
   },
   "keywords": [
     "containers",
@@ -28,5 +28,9 @@
   },
   "engines": {
     "node": ">= 8.0"
+  },
+  "homepage": "https://github.com/apocas/docker-modem#readme",
+  "bugs": {
+    "url": "https://github.com/apocas/docker-modem/issues"
   }
 }
