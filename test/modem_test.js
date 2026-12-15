@@ -245,4 +245,20 @@ describe('Modem', function () {
     assert.strictEqual(modem.sshOptions.agent, '/var/lib/sock');
     assert.strictEqual(modem.sshOptions.foo, 'bar');
   });
+
+  it('should request only the path over ssh', function() {
+    process.env.DOCKER_HOST = 'ssh://user@example.com:5555';
+
+    var modem = new Modem({ version: 'v1.39' });
+    var requestOptions;
+    modem.buildRequest = function (options) {
+      requestOptions = options;
+    };
+
+    modem.dial({ path: '/containers/json?', method: 'GET', options: { all: true } }, function () {});
+
+    assert.strictEqual(requestOptions.path, '/v1.39/containers/json?all=true');
+    assert.ok(!requestOptions.hostname);
+    assert.ok(!requestOptions.port);
+  });
 });
