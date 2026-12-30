@@ -2,6 +2,8 @@ var assert = require('node:assert');
 var path = require('node:path');
 var os = require('node:os');
 var http = require('node:http');
+var net = require('node:net');
+var { Readable } = require('node:stream');
 var { describe, it, beforeEach } = require('node:test');
 var Modem = require('../lib/modem');
 
@@ -244,5 +246,51 @@ describe('Modem', function () {
     assert.ok(modem.sshOptions);
     assert.strictEqual(modem.sshOptions.agent, '/var/lib/sock');
     assert.strictEqual(modem.sshOptions.foo, 'bar');
+  });
+
+  describe('hijacked requests', function () {
+    // Resolves with the raw request that dial() sends.
+    function captureRequest(options) {
+      return new Promise(function (resolve, reject) {
+        var server = net.createServer(function (socket) {
+          var received = '';
+          socket.on('error', function () { });
+          socket.on('data', function (chunk) {
+            received += chunk;
+          });
+          // Leaves time for bytes that are sent after the headers
+          setTimeout(function () {
+            socket.destroy();
+            server.close();
+            resolve(received);
+          }, 100);
+        });
+        server.on('error', reject);
+        server.listen(0, '127.0.0.1', function () {
+          var modem = new Modem({ protocol: 'http', host: '127.0.0.1', port: server.address().port });
+          modem.dial(Object.assign({
+            path: '/session',
+            method: 'POST',
+            hijack: true,
+            statusCodes: { 200: true }
+          }, options), function () { });
+        });
+      });
+    }
+
+    it('should send nothing after the headers when there is no body', async function () {
+      var request = await captureRequest({});
+
+      assert.doesNotMatch(request, /transfer-encoding/i);
+      assert.ok(request.endsWith('\r\n\r\n'));
+      assert.strictEqual(request.indexOf('\r\n\r\n'), request.length - 4);
+    });
+
+    it('should still be chunked when a body is streamed', async function () {
+      var request = await captureRequest({ file: Readable.from([Buffer.from('body')]) });
+
+      assert.match(request, /transfer-encoding: chunked/i);
+      assert.ok(request.endsWith('4\r\nbody\r\n0\r\n\r\n'));
+    });
   });
 });
