@@ -10,6 +10,40 @@ var Modem = require('../lib/modem');
 var unixDefaultSocketPaths = ['/var/run/docker.sock', path.join(os.homedir(), '.docker/run/docker.sock')]
 var defaultSocketPaths = os.type() === 'Windows_NT' ? ['//./pipe/docker_engine'] : unixDefaultSocketPaths;
 
+// Resolves with the raw bytes that dial() sends for a hijacked request
+function captureHijackedRequest(file) {
+  return new Promise(function (resolve, reject) {
+    var server = net.createServer(function (socket) {
+      var received = '';
+      socket.on('error', function () { });
+      socket.on('data', function (chunk) {
+        received += chunk;
+      });
+      // Leaves time for bytes that are sent after the headers
+      setTimeout(function () {
+        socket.destroy();
+        server.close();
+        resolve(received);
+      }, 100);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', function () {
+      var modem = new Modem({
+        protocol: 'http',
+        host: '127.0.0.1',
+        port: server.address().port
+      });
+      modem.dial({
+        path: '/session',
+        method: 'POST',
+        hijack: true,
+        file: file,
+        statusCodes: { 200: true }
+      }, function () { });
+    });
+  });
+}
+
 describe('Modem', function () {
   beforeEach(function () {
     delete process.env.DOCKER_HOST;
@@ -248,49 +282,21 @@ describe('Modem', function () {
     assert.strictEqual(modem.sshOptions.foo, 'bar');
   });
 
-  describe('hijacked requests', function () {
-    // Resolves with the raw request that dial() sends.
-    function captureRequest(options) {
-      return new Promise(function (resolve, reject) {
-        var server = net.createServer(function (socket) {
-          var received = '';
-          socket.on('error', function () { });
-          socket.on('data', function (chunk) {
-            received += chunk;
-          });
-          // Leaves time for bytes that are sent after the headers
-          setTimeout(function () {
-            socket.destroy();
-            server.close();
-            resolve(received);
-          }, 100);
-        });
-        server.on('error', reject);
-        server.listen(0, '127.0.0.1', function () {
-          var modem = new Modem({ protocol: 'http', host: '127.0.0.1', port: server.address().port });
-          modem.dial(Object.assign({
-            path: '/session',
-            method: 'POST',
-            hijack: true,
-            statusCodes: { 200: true }
-          }, options), function () { });
-        });
-      });
-    }
-
-    it('should send nothing after the headers when there is no body', async function () {
-      var request = await captureRequest({});
-
-      assert.doesNotMatch(request, /transfer-encoding/i);
-      assert.ok(request.endsWith('\r\n\r\n'));
-      assert.strictEqual(request.indexOf('\r\n\r\n'), request.length - 4);
+  it('should send nothing after the headers of a hijacked request without a body', function () {
+    return captureHijackedRequest().then((request) => {
+      var headersEnd = request.indexOf('\r\n\r\n') + 4;
+      assert.ok(request.startsWith('POST /session'));
+      assert.strictEqual(request.slice(headersEnd), '');
     });
+  });
 
-    it('should still be chunked when a body is streamed', async function () {
-      var request = await captureRequest({ file: Readable.from([Buffer.from('body')]) });
+  it('should send a hijacked request with a streamed body as chunked', function () {
+    var file = Readable.from([Buffer.from('body')]);
 
+    return captureHijackedRequest(file).then((request) => {
+      var headersEnd = request.indexOf('\r\n\r\n') + 4;
       assert.match(request, /transfer-encoding: chunked/i);
-      assert.ok(request.endsWith('4\r\nbody\r\n0\r\n\r\n'));
+      assert.strictEqual(request.slice(headersEnd), '4\r\nbody\r\n0\r\n\r\n');
     });
   });
 });
